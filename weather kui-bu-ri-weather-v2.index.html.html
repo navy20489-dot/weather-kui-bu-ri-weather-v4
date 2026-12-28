@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ระบบติดตามคุณภาพน้ำและพยากรณ์อากาศ ลุ่มน้ำกุยบุรี</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Sarabun', sans-serif; background: #0f172a; color: #f8fafc; }
+    .glass { background: rgba(30, 41, 59, 0.85); backdrop-filter: blur(10px); border: 1px solid rgba(148, 163, 184, 0.2); }
+    #map { height: 400px; border-radius: 0.75rem; z-index: 1; background: #1e293b; }
+    .leaflet-popup-content-wrapper { background: #1e293b; color: #f8fafc; border: 1px solid #334155; }
+    .leaflet-popup-tip { background: #1e293b; }
+    .tab-active { background: #0ea5e9; color: #fff; }
+  </style>
+</head>
+<body class="min-h-screen pb-10">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-30 glass border-b border-slate-700/80">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-400 to-emerald-500 flex items-center justify-center text-xl shadow-lg">💧</div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold leading-tight text-white">ระบบติดตามคุณภาพน้ำลุ่มน้ำกุยบุรี</h1>
+          <p class="text-xs text-slate-300">ต้นน้ำกุยบุรี → อ่างเก็บน้ำยางชุม → คลองกุยบุรี → อ่าวไทย (พร้อมพยากรณ์อากาศ)</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+        <button onclick="updateRandomData()" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-600 font-medium transition cursor-pointer">🔄 อัปเดตข้อมูลล่าสุด</button>
+        <button onclick="simulateSaltwater()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold transition cursor-pointer">🌊 จำลองน้ำทะเลหนุน</button>
+        <button onclick="simulatePollution()" class="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 font-medium transition cursor-pointer">☣️ จำลองสารพิษรั่วไหล</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 pt-5 space-y-5">
+
+    <!-- Alert Banner -->
+    <div id="alertBanner" class="hidden rounded-xl p-3.5 border text-sm flex items-center justify-between gap-3">
+      <div id="alertText" class="font-medium"></div>
+      <button onclick="document.getElementById('alertBanner').classList.add('hidden')" class="text-xs underline opacity-80 hover:opacity-100">ปิด</button>
+    </div>
+
+    <!-- Top Summary KPIs -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div class="glass rounded-2xl p-4">
+        <p class="text-xs text-slate-400">คะแนน WQI เฉลี่ยทั้งลุ่มน้ำ</p>
+        <div class="flex items-end gap-2 mt-1">
+          <span id="avgWqi" class="text-3xl font-bold text-emerald-400">84</span>
+          <span id="avgWqiLabel" class="text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 mb-1">ดี</span>
+        </div>
+        <p class="text-[11px] text-slate-400 mt-1">อัปเดตล่าสุด: <span id="lastUpdated">-</span></p>
+      </div>
+
+      <div class="glass rounded-2xl p-4">
+        <p class="text-xs text-slate-400">สถานีที่เลือก: ความขุ่น (Turbidity)</p>
+        <div class="flex items-end gap-1.5 mt-1">
+          <span id="kpiTurb" class="text-3xl font-bold text-sky-400">12.4</span>
+          <span class="text-xs text-slate-300 mb-1">NTU</span>
+        </div>
+        <p id="kpiTurbStatus" class="text-[11px] text-emerald-400 mt-1">เกณฑ์ปกติ (&lt; 25 NTU)</p>
+      </div>
+
+      <div class="glass rounded-2xl p-4">
+        <p class="text-xs text-slate-400">น้ำทะเลหนุน (Saltwater Intrusion)</p>
+        <div class="flex items-end gap-1.5 mt-1">
+          <span id="kpiSalinity" class="text-3xl font-bold text-cyan-400">0.2</span>
+          <span class="text-xs text-slate-300 mb-1">ppt</span>
+        </div>
+        <p id="kpiIntrusion" class="text-[11px] text-slate-300 mt-1">ระยะรุกตัว: 4.5 กม. จากปากอ่าว</p>
+      </div>
+
+      <div class="glass rounded-2xl p-4">
+        <p class="text-xs text-slate-400">อากาศปัจจุบัน (อ.กุยบุรี)</p>
+        <div class="flex items-end justify-between mt-1">
+          <div>
+            <span class="text-3xl font-bold text-amber-300">28°C</span>
+            <p class="text-[11px] text-slate-300 mt-0.5">แดดสลับเมฆ ไร้ฝน</p>
+          </div>
+          <div class="text-right text-[11px] text-slate-300 leading-relaxed">
+            <div>🌅 ขึ้น 06:42 น.</div>
+            <div>🌇 ตก 18:01 น.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Station Selector -->
+    <section class="glass rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+      <span class="text-xs text-slate-300 font-semibold px-1">เลือกสถานีตรวจวัด:</span>
+      <div class="flex flex-wrap gap-2" id="stationButtons"></div>
+      <div class="flex items-center gap-2">
+        <button onclick="switchMapLayer('street')" id="btnStreet" class="text-xs px-2.5 py-1.5 rounded-lg bg-sky-500 text-white cursor-pointer">🗺️ แผนที่ถนน</button>
+        <button onclick="switchMapLayer('satellite')" id="btnSatellite" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 cursor-pointer">🛰️ ดาวเทียม</button>
+        <button onclick="resetMapView()" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 cursor-pointer">📍 ดูทั้งลุ่มน้ำ</button>
+      </div>
+    </section>
+
+    <!-- Map + Selected Station Detail -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="glass rounded-2xl p-3 lg:col-span-2">
+        <div class="flex items-center justify-between mb-2 px-1">
+          <h2 class="text-sm font-bold text-white">🗺️ แผนที่คุณภาพน้ำและระยะน้ำทะเลหนุน (Esri Maps)</h2>
+          <span class="text-[11px] text-slate-300">คลิกหมุดเพื่อดูรายละเอียด</span>
+        </div>
+        <div id="map"></div>
+      </div>
+
+      <div class="glass rounded-2xl p-4 flex flex-col justify-between space-y-3">
+        <div>
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h2 id="stName" class="text-base font-bold text-white">2. อ่างเก็บน้ำยางชุม</h2>
+              <p id="stDesc" class="text-xs text-slate-400">ต.หาดขาม อ.กุยบุรี จ.ประจวบคีรีขันธ์</p>
+            </div>
+            <div class="text-center px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700">
+              <div class="text-[10px] text-slate-400">WQI</div>
+              <div id="stWqi" class="text-2xl font-bold text-emerald-400">88</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 mt-3 text-xs">
+            <div class="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700/60">
+              <span class="text-slate-400">ออกซิเจนละลาย (DO)</span>
+              <div class="text-lg font-bold text-emerald-400"><span id="stDo">6.8</span> <span class="text-[11px] font-normal text-slate-400">mg/L</span></div>
+            </div>
+            <div class="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700/60">
+              <span class="text-slate-400">ความเป็นกรด-ด่าง (pH)</span>
+              <div class="text-lg font-bold text-sky-400" id="stPh">7.2</div>
+            </div>
+            <div class="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700/60">
+              <span class="text-slate-400">ความขุ่น (Turbidity)</span>
+              <div class="text-lg font-bold text-amber-300"><span id="stTurb">12.4</span> <span class="text-[11px] font-normal text-slate-400">NTU</span></div>
+            </div>
+            <div class="bg-slate-800/80 rounded-xl p-2.5 border border-slate-700/60">
+              <span class="text-slate-400">ความเค็ม / การนำไฟฟ้า</span>
+              <div class="text-lg font-bold text-cyan-300"><span id="stSal">0.2</span> <span class="text-[11px] font-normal text-slate-400">ppt</span></div>
+              <div class="text-[10px] text-slate-400">EC: <span id="stEc">310</span> µS/cm</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="stAdvice" class="text-xs rounded-xl p-2.5 bg-emerald-500/15 border border-emerald-500/30 text-emerald-200">
+          คุณภาพน้ำดี เหมาะสำหรับการอุปโภคบริโภค (หลังผ่านการบำบัด) และเกษตรกรรม
+        </div>
+      </div>
+    </section>
+
+    <!-- Heavy Metals & Residues -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="glass rounded-2xl p-4">
+        <h3 class="text-sm font-bold text-white mb-3">🧪 ตรวจวัดโลหะหนัก (Heavy Metals) เทียบเกณฑ์มาตรฐาน</h3>
+        <div id="heavyMetalsList" class="space-y-2.5 text-xs"></div>
+      </div>
+      <div class="glass rounded-2xl p-4">
+        <h3 class="text-sm font-bold text-white mb-3">⚠️ สารพิษตกค้างและสารอาหาร (Pesticide & Chemical Residues)</h3>
+        <div id="residuesList" class="space-y-2.5 text-xs"></div>
+      </div>
+    </section>
+
+    <!-- Chart Section -->
+    <section class="glass rounded-2xl p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h3 class="text-sm font-bold text-white">📈 กราฟแนวโน้มย้อนหลัง 24 ชั่วโมง</h3>
+        <div class="flex flex-wrap gap-1.5 text-xs" id="chartTabs">
+          <button data-tab="wqi" class="tab-btn tab-active px-2.5 py-1 rounded-lg bg-slate-700 cursor-pointer">คะแนน WQI</button>
+          <button data-tab="doph" class="tab-btn px-2.5 py-1 rounded-lg bg-slate-700 cursor-pointer">DO & pH</button>
+          <button data-tab="turb" class="tab-btn px-2.5 py-1 rounded-lg bg-slate-700 cursor-pointer">ความขุ่น (NTU)</button>
+          <button data-tab="salinity" class="tab-btn px-2.5 py-1 rounded-lg bg-slate-700 cursor-pointer">น้ำทะเลหนุน (ppt)</button>
+          <button data-tab="metals" class="tab-btn px-2.5 py-1 rounded-lg bg-slate-700 cursor-pointer">โลหะหนัก</button>
+          <button data-tab="residues" class="tab-btn px-2.5 py-1 rounded-lg bg-slate-700 cursor-pointer">สารพิษตกค้าง</button>
+        </div>
+      </div>
+      <div class="h-64">
+        <canvas id="trendChart"></canvas>
+      </div>
+    </section>
+
+    <!-- Weather Section (Hourly & 7-Day Forecast) -->
+    <section class="glass rounded-2xl p-4 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-bold text-white">🌤️ พยากรณ์อากาศ อ.กุยบุรี (รายชั่วโมง & ล่วงหน้า 7 วัน)</h3>
+        <span class="text-xs text-slate-300">🌅 พระอาทิตย์ขึ้น 06:42 น. • 🌇 พระอาทิตย์ตก 18:01 น.</span>
+      </div>
+      <div class="text-xs bg-slate-800/70 border border-slate-700/70 rounded-xl p-3 text-slate-200">
+        💡 <b>ข้อแนะนำประจำวัน:</b> อากาศเย็นสบายช่วงเช้าและค่ำ กลางวันแดดสลับเมฆโปร่ง ไร้ฝน เหมาะสำหรับกิจกรรมกลางแจ้งและงานเกษตร
+      </div>
+      <div class="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs" id="hourlyWeather"></div>
+      <div class="pt-2 border-t border-slate-700/70">
+        <p class="text-xs font-semibold text-slate-300 mb-2">📅 พยากรณ์อากาศล่วงหน้า 7 วัน</p>
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-center text-xs" id="weeklyWeather"></div>
+      </div>
+    </section>
+
+    <!-- Summary Table -->
+    <section class="glass rounded-2xl p-4 overflow-x-auto">
+      <h3 class="text-sm font-bold text-white mb-3">📋 ตารางเปรียบเทียบคุณภาพน้ำทั้ง 4 สถานี</h3>
+      <table class="w-full text-xs text-left border-collapse min-w-[680px]">
+        <thead>
+          <tr class="border-b border-slate-700 text-slate-400">
+            <th class="py-2 pr-3">สถานี</th>
+            <th class="py-2 px-2">WQI</th>
+            <th class="py-2 px-2">DO (mg/L)</th>
+            <th class="py-2 px-2">pH</th>
+            <th class="py-2 px-2">ความขุ่น (NTU)</th>
+            <th class="py-2 px-2">ความเค็ม (ppt)</th>
+            <th class="py-2 pl-2">สถานะ</th>
+          </tr>
+        </thead>
+        <tbody id="summaryTable"></tbody>
+      </table>
+    </section>
+
+  </main>
+
+  <script>
+    const stations = [
+      {
+        id: 0, name: "1. ต้นน้ำอุทยานแห่งชาติกุยบุรี", desc: "แนวป่าต้นน้ำ ขุนเขาตะนาวศรี",
+        lat: 12.0650, lng: 99.6220,
+        do: 8.1, ph: 7.3, turb: 4.5, sal: 0.05, ec: 120, intrusionKm: 0,
+        metals: { As: 0.002, Hg: 0.0002, Cd: 0.001, Pb: 0.005 },
+        residues: { pesticide: 0.001, nitrate: 0.8, ammonia: 0.05 }
+      },
+      {
+        id: 1, name: "2. อ่างเก็บน้ำยางชุม", desc: "ต.หาดขาม อ.กุยบุรี จ.ประจวบคีรีขันธ์",
+        lat: 12.0835, lng: 99.7265,
+        do: 6.8, ph: 7.2, turb: 12.4, sal: 0.2, ec: 310, intrusionKm: 0,
+        metals: { As: 0.004, Hg: 0.0004, Cd: 0.002, Pb: 0.010 },
+        residues: { pesticide: 0.006, nitrate: 1.9, ammonia: 0.14 }
+      },
+      {
+        id: 2, name: "3. คลองกุยบุรี (พื้นที่เกษตร)", desc: "ช่วงกลางน้ำก่อนถึงเขตชุมชน",
+        lat: 12.0780, lng: 99.8350,
+        do: 5.4, ph: 7.0, turb: 22.8, sal: 1.4, ec: 2250, intrusionKm: 2.1,
+        metals: { As: 0.007, Hg: 0.0009, Cd: 0.003, Pb: 0.022 },
+        residues: { pesticide: 0.024, nitrate: 3.4, ammonia: 0.32 }
+      },
+      {
+        id: 3, name: "4. ปากอ่าวกุยบุรี (อ่าวไทย)", desc: "จุดบรรจบทะเลอ่าวไทย",
+        lat: 12.0620, lng: 99.9480,
+        do: 5.8, ph: 7.9, turb: 28.5, sal: 18.5, ec: 29400, intrusionKm: 4.5,
+        metals: { As: 0.008, Hg: 0.0012, Cd: 0.004, Pb: 0.031 },
+        residues: { pesticide: 0.018, nitrate: 2.6, ammonia: 0.28 }
+      }
+    ];
+
+    const metalLimits = {
+      As: { label: "สารหนู (As)", limit: 0.01, unit: "mg/L" },
+      Hg: { label: "ปรอท (Hg)", limit: 0.002, unit: "mg/L" },
+      Cd: { label: "แคดเมียม (Cd)", limit: 0.005, unit: "mg/L" },
+      Pb: { label: "ตะกั่ว (Pb)", limit: 0.05, unit: "mg/L" }
+    };
+
+    const residueLimits = {
+      pesticide: { label: "สารกำจัดศัตรูพืช (OP/Carbamate)", limit: 0.05, unit: "mg/L" },
+      nitrate: { label: "ไนเตรต (NO₃⁻)", limit: 5.0, unit: "mg/L" },
+      ammonia: { label: "แอมโมเนีย (NH₃-N)", limit: 0.5, unit: "mg/L" }
+    };
+
+    let selectedId = 1;
+    let activeTab = "wqi";
+    let trendChart;
+
+    function calcWQI(st) {
+      let score = 100;
+      if (st.do < 7) score -= (7 - st.do) * 8;
+      if (Math.abs(st.ph - 7.2) > 0.3) score -= (Math.abs(st.ph - 7.2) - 0.3) * 18;
+      if (st.turb > 10) score -= (st.turb - 10) * 0.7;
+      if (st.sal > 1 && st.id < 3) score -= Math.min(25, (st.sal - 1) * 3.5);
+      for (const k in metalLimits) {
+        if (st.metals[k] > metalLimits[k].limit) score -= 12;
+      }
+      for (const k in residueLimits) {
+        if (st.residues[k] > residueLimits[k].limit) score -= 10;
+      }
+      return Math.max(10, Math.min(100, Math.round(score)));
+    }
+
+    function wqiColor(score) {
+      if (score >= 80) return { text: "text-emerald-400", bg: "bg-emerald-500/20", hex: "#10b981", label: "ดีมาก/ดี" };
+      if (score >= 60) return { text: "text-amber-300", bg: "bg-amber-500/20", hex: "#f59e0b", label: "ปานกลาง" };
+      return { text: "text-rose-400", bg: "bg-rose-500/20", hex: "#f43f5e", label: "เฝ้าระวัง/เสื่อมโทรม" };
+    }
+
+    // Leaflet Map Init (Esri World Street Map & Esri World Imagery - Free, No API Key, No 403)
+    const map = L.map("map").setView([12.075, 99.79], 11);
+
+    const streetLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+      attribution: "Tiles &copy; Esri",
+      maxZoom: 18
+    });
+
+    const satelliteLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+      attribution: "Tiles &copy; Esri",
+      maxZoom: 18
+    });
+
+    streetLayer.addTo(map);
+
+    function switchMapLayer(type) {
+      if (type === "street") {
+        map.removeLayer(satelliteLayer);
+        streetLayer.addTo(map);
+        document.getElementById("btnStreet").className = "text-xs px-2.5 py-1.5 rounded-lg bg-sky-500 text-white cursor-pointer";
+        document.getElementById("btnSatellite").className = "text-xs px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 cursor-pointer";
+      } else {
+        map.removeLayer(streetLayer);
+        satelliteLayer.addTo(map);
+        document.getElementById("btnSatellite").className = "text-xs px-2.5 py-1.5 rounded-lg bg-sky-500 text-white cursor-pointer";
+        document.getElementById("btnStreet").className = "text-xs px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 cursor-pointer";
+      }
+    }
+
+    let flowLine, saltWedge, markers = [];
+
+    function renderMap() {
+      markers.forEach(m => map.removeLayer(m));
+      markers = [];
+      if (flowLine) map.removeLayer(flowLine);
+      if (saltWedge) map.removeLayer(saltWedge);
+
+      const coords = stations.map(s => [s.lat, s.lng]);
+      flowLine = L.polyline(coords, { color: "#0284c7", weight: 4, opacity: 0.9, dashArray: "6,6" }).addTo(map);
+
+      const mouth = stations[3];
+      const wedgeRadius = Math.max(800, mouth.intrusionKm * 1800);
+      saltWedge = L.circle([mouth.lat, mouth.lng], {
+        radius: wedgeRadius,
+        color: "#06b6d4",
+        fillColor: "#06b6d4",
+        fillOpacity: 0.25,
+        weight: 2
+      }).addTo(map);
+
+      stations.forEach(st => {
+        const wqi = calcWQI(st);
+        const col = wqiColor(wqi);
+        const marker = L.circleMarker([st.lat, st.lng], {
+          radius: st.id === selectedId ? 11 : 8,
+          fillColor: col.hex,
+          color: "#ffffff",
+          weight: st.id === selectedId ? 3 : 2,
+          fillOpacity: 0.95
+        }).addTo(map);
+
+        marker.bindPopup(`
+          <div style="font-family:Sarabun,sans-serif;min-width:170px">
+            <b>${st.name}</b><br/>
+            WQI: <b style="color:${col.hex}">${wqi}</b> (${col.label})<br/>
+            DO: ${st.do.toFixed(1)} mg/L | pH: ${st.ph.toFixed(1)}<br/>
+            ความขุ่น: ${st.turb.toFixed(1)} NTU<br/>
+            ความเค็ม: ${st.sal.toFixed(1)} ppt
+          </div>
+        `);
+        marker.on("click", () => { selectedId = st.id; renderAll(); });
+        markers.push(marker);
+      });
+    }
+
+    function resetMapView() {
+      map.fitBounds(stations.map(s => [s.lat, s.lng]), { padding: [30, 30] });
+    }
+
+    function renderStationButtons() {
+      const box = document.getElementById("stationButtons");
+      box.innerHTML = stations.map(s => `
+        <button onclick="selectedId=${s.id};renderAll();map.setView([${s.lat},${s.lng}],12)"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition ${
+            s.id === selectedId ? "bg-sky-500 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+          }">${s.name.split(" ")[0]} ${s.name.split(" ")[1]}</button>
+      `).join("");
+    }
+
+    function renderAlert() {
+      const alerts = [];
+      stations.forEach(s => {
+        if (s.do < 4) alerts.push(`${s.name}: DO ต่ำ (${s.do.toFixed(1)} mg/L)`);
+        if (s.turb > 35) alerts.push(`${s.name}: น้ำขุ่นสูง (${s.turb.toFixed(1)} NTU)`);
+        if (s.id < 3 && s.sal > 2.5) alerts.push(`${s.name}: น้ำทะเลหนุนรุกล้ำ (${s.sal.toFixed(1)} ppt)`);
+        for (const k in metalLimits) {
+          if (s.metals[k] > metalLimits[k].limit) alerts.push(`${s.name}: ${metalLimits[k].label} เกินเกณฑ์!`);
+        }
+        for (const k in residueLimits) {
+          if (s.residues[k] > residueLimits[k].limit) alerts.push(`${s.name}: ${residueLimits[k].label} เกินเกณฑ์!`);
+        }
+      });
+
+      const banner = document.getElementById("alertBanner");
+      const text = document.getElementById("alertText");
+      if (alerts.length > 0) {
+        banner.className = "rounded-xl p-3.5 border border-rose-500/50 bg-rose-500/15 text-rose-200 text-sm flex items-center justify-between gap-3";
+        text.innerHTML = `🚨 <b>แจ้งเตือนเฝ้าระวัง:</b> ${alerts.slice(0, 3).join(" • ")}${alerts.length > 3 ? ` (+${alerts.length - 3} รายการ)` : ""}`;
+      } else {
+        banner.classList.add("hidden");
+      }
+    }
+
+    function renderDetail() {
+      const st = stations[selectedId];
+      const wqi = calcWQI(st);
+      const col = wqiColor(wqi);
+
+      document.getElementById("stName").textContent = st.name;
+      document.getElementById("stDesc").textContent = st.desc;
+      const wqiEl = document.getElementById("stWqi");
+      wqiEl.textContent = wqi;
+      wqiEl.className = `text-2xl font-bold ${col.text}`;
+
+      document.getElementById("stDo").textContent = st.do.toFixed(1);
+      document.getElementById("stPh").textContent = st.ph.toFixed(1);
+      document.getElementById("stTurb").textContent = st.turb.toFixed(1);
+      document.getElementById("stSal").textContent = st.sal.toFixed(1);
+      document.getElementById("stEc").textContent = Math.round(st.ec).toLocaleString();
+
+      document.getElementById("kpiTurb").textContent = st.turb.toFixed(1);
+      document.getElementById("kpiTurbStatus").textContent = st.turb > 25 ? "⚠️ น้ำขุ่นสูงกว่าเกณฑ์" : "เกณฑ์ปกติ (< 25 NTU)";
+      document.getElementById("kpiTurbStatus").className = `text-[11px] mt-1 ${st.turb > 25 ? "text-amber-300" : "text-emerald-400"}`;
+
+      const mouth = stations[3];
+      document.getElementById("kpiSalinity").textContent = st.sal.toFixed(1);
+      document.getElementById("kpiIntrusion").textContent = `ระยะน้ำเค็มรุกตัว: ${mouth.intrusionKm.toFixed(1)} กม. จากปากอ่าว`;
+
+      const avg = Math.round(stations.reduce((sum, s) => sum + calcWQI(s), 0) / stations.length);
+      const avgCol = wqiColor(avg);
+      document.getElementById("avgWqi").textContent = avg;
+      document.getElementById("avgWqi").className = `text-3xl font-bold ${avgCol.text}`;
+      document.getElementById("avgWqiLabel").textContent = avgCol.label;
+      document.getElementById("avgWqiLabel").className = `text-xs px-2 py-0.5 rounded-full ${avgCol.bg} ${avgCol.text} mb-1`;
+      document.getElementById("lastUpdated").textContent = new Date().toLocaleTimeString("th-TH");
+
+      const advice = document.getElementById("stAdvice");
+      if (wqi >= 80) {
+        advice.className = "text-xs rounded-xl p-2.5 bg-emerald-500/15 border border-emerald-500/30 text-emerald-200";
+        advice.textContent = "✅ คุณภาพน้ำดีมาก เหมาะสำหรับการอุปโภคบริโภค (หลังผ่านการบำบัด) และระบบนิเวศสัตว์น้ำ";
+      } else if (wqi >= 60) {
+        advice.className = "text-xs rounded-xl p-2.5 bg-amber-500/15 border border-amber-500/30 text-amber-200";
+        advice.textContent = "⚠️ คุณภาพน้ำปานกลาง ควรเฝ้าระวังความขุ่นและสารตกค้าง ใช้ได้เพื่อการเกษตร";
+      } else {
+        advice.className = "text-xs rounded-xl p-2.5 bg-rose-500/15 border border-rose-500/30 text-rose-200";
+        advice.textContent = "🚨 คุณภาพน้ำต่ำกว่าเกณฑ์ งดนำน้ำไปใช้เพื่อการอุปโภคบริโภคและเร่งตรวจสอบแหล่งกำเนิดมลพิษ";
+      }
+
+      document.getElementById("heavyMetalsList").innerHTML = Object.entries(metalLimits).map(([k, info]) => {
+        const val = st.metals[k];
+        const over = val > info.limit;
+        const pct = Math.min(100, Math.round((val / info.limit) * 100));
+        return `
+          <div>
+            <div class="flex justify-between mb-1">
+              <span>${info.label}</span>
+              <span class="${over ? "text-rose-400 font-bold" : "text-emerald-400"}">
+                ${val.toFixed(4)} / ${info.limit} ${info.unit} (${over ? "เกินเกณฑ์" : "ปลอดภัย"})
+              </span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+              <div class="h-full ${over ? "bg-rose-500" : "bg-emerald-500"}" style="width:${pct}%"></div>
+            </div>
+          </div>`;
+      }).join("");
+
+      document.getElementById("residuesList").innerHTML = Object.entries(residueLimits).map(([k, info]) => {
+        const val = st.residues[k];
+        const over = val > info.limit;
+        const pct = Math.min(100, Math.round((val / info.limit) * 100));
+        return `
+          <div>
+            <div class="flex justify-between mb-1">
+              <span>${info.label}</span>
+              <span class="${over ? "text-rose-400 font-bold" : "text-emerald-400"}">
+                ${val.toFixed(3)} / ${info.limit} ${info.unit} (${over ? "เกินเกณฑ์" : "ปลอดภัย"})
+              </span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+              <div class="h-full ${over ? "bg-rose-500" : "bg-sky-500"}" style="width:${pct}%"></div>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    function renderTable() {
+      document.getElementById("summaryTable").innerHTML = stations.map(s => {
+        const wqi = calcWQI(s);
+        const col = wqiColor(wqi);
+        return `
+          <tr class="border-b border-slate-800 hover:bg-slate-800/50 cursor-pointer" onclick="selectedId=${s.id};renderAll()">
+            <td class="py-2.5 pr-3 font-medium text-white">${s.name}</td>
+            <td class="py-2.5 px-2 font-bold ${col.text}">${wqi}</td>
+            <td class="py-2.5 px-2">${s.do.toFixed(1)}</td>
+            <td class="py-2.5 px-2">${s.ph.toFixed(1)}</td>
+            <td class="py-2.5 px-2">${s.turb.toFixed(1)}</td>
+            <td class="py-2.5 px-2">${s.sal.toFixed(1)}</td>
+            <td class="py-2.5 pl-2"><span class="px-2 py-0.5 rounded-full text-[11px] ${col.bg} ${col.text}">${col.label}</span></td>
+          </tr>`;
+      }).join("");
+    }
+
+    function renderChart() {
+      const labels = ["00:00", "04:00", "08:00", "12:00", "16:00", "20:00", "ปัจจุบัน"];
+      const st = stations[selectedId];
+      const baseWqi = calcWQI(st);
+      const gen = (val, spread) => labels.map((_, i) => i === labels.length - 1 ? val : +(Math.max(0, val + (Math.random() - 0.5) * spread)).toFixed(2));
+
+      let datasets = [];
+      if (activeTab === "wqi") {
+        datasets = [{ label: "คะแนน WQI", data: gen(baseWqi, 8), borderColor: "#10b981", backgroundColor: "rgba(16,185,129,0.2)", fill: true, tension: 0.35 }];
+      } else if (activeTab === "doph") {
+        datasets = [
+          { label: "DO (mg/L)", data: gen(st.do, 1.2), borderColor: "#38bdf8", tension: 0.35 },
+          { label: "pH", data: gen(st.ph, 0.5), borderColor: "#a855f7", tension: 0.35 }
+        ];
+      } else if (activeTab === "turb") {
+        datasets = [{ label: "ความขุ่น (NTU)", data: gen(st.turb, 6), borderColor: "#f59e0b", backgroundColor: "rgba(245,158,11,0.2)", fill: true, tension: 0.35 }];
+      } else if (activeTab === "salinity") {
+        datasets = [{ label: "ความเค็ม / น้ำทะเลหนุน (ppt)", data: gen(st.sal, Math.max(0.4, st.sal * 0.2)), borderColor: "#06b6d4", backgroundColor: "rgba(6,182,212,0.2)", fill: true, tension: 0.35 }];
+      } else if (activeTab === "metals") {
+        datasets = [
+          { label: "ตะกั่ว Pb (mg/L)", data: gen(st.metals.Pb, 0.01), borderColor: "#f43f5e", tension: 0.35 },
+          { label: "สารหนู As (mg/L)", data: gen(st.metals.As, 0.003), borderColor: "#fb923c", tension: 0.35 }
+        ];
+      } else {
+        datasets = [
+          { label: "ไนเตรต NO₃⁻ (mg/L)", data: gen(st.residues.nitrate, 0.8), borderColor: "#eab308", tension: 0.35 },
+          { label: "แอมโมเนีย NH₃-N (mg/L)", data: gen(st.residues.ammonia, 0.1), borderColor: "#ec4899", tension: 0.35 }
+        ];
+      }
+
+      if (trendChart) trendChart.destroy();
+      trendChart = new Chart(document.getElementById("trendChart"), {
+        type: "line",
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: "#e2e8f0", font: { family: "Sarabun" } } } },
+          scales: {
+            x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } },
+            y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } }
+          }
+        }
+      });
+    }
+
+    function renderWeather() {
+      const hourly = [
+        { t: "09:00", temp: "27°C", icon: "⛅", rain: "1%" },
+        { t: "10:00", temp: "28°C", icon: "⛅", rain: "1%" },
+        { t: "11:00", temp: "28°C", icon: "🌤️", rain: "0%" },
+        { t: "12:00", temp: "29°C", icon: "🌤️", rain: "0%" },
+        { t: "13:00", temp: "29°C", icon: "🌤️", rain: "0%" },
+        { t: "14:00", temp: "29°C", icon: "🌤️", rain: "0%" }
+      ];
+      document.getElementById("hourlyWeather").innerHTML = hourly.map(h => `
+        <div class="bg-slate-800/70 rounded-xl p-2.5 border border-slate-700/60">
+          <div class="text-slate-400">${h.t}</div>
+          <div class="text-xl my-1">${h.icon}</div>
+          <div class="font-bold text-white">${h.temp}</div>
+          <div class="text-[11px] text-sky-400">💧 ${h.rain}</div>
+        </div>`).join("");
+
+      const weekly = [
+        { d: "วันนี้", icon: "🌤️", max: 30, min: 22 },
+        { d: "อ.", icon: "⛅", max: 31, min: 22 },
+        { d: "พ.", icon: "⛅", max: 30, min: 23 },
+        { d: "พฤ.", icon: "🌦️", max: 29, min: 23 },
+        { d: "ศ.", icon: "⛅", max: 30, min: 22 },
+        { d: "ส.", icon: "☀️", max: 31, min: 22 },
+        { d: "อา.", icon: "🌤️", max: 31, min: 22 }
+      ];
+      document.getElementById("weeklyWeather").innerHTML = weekly.map(w => `
+        <div class="bg-slate-800/70 rounded-xl p-2 border border-slate-700/60">
+          <div class="font-semibold text-slate-200">${w.d}</div>
+          <div class="text-lg my-1">${w.icon}</div>
+          <div class="text-white font-bold">${w.max}° <span class="text-slate-400 font-normal">/ ${w.min}°</span></div>
+        </div>`).join("");
+    }
+
+    function updateRandomData() {
+      stations.forEach(s => {
+        s.do = Math.max(2.5, Math.min(9.0, s.do + (Math.random() - 0.5) * 0.8));
+        s.ph = Math.max(6.2, Math.min(8.6, s.ph + (Math.random() - 0.5) * 0.25));
+        s.turb = Math.max(2, s.turb + (Math.random() - 0.5) * 5);
+        s.sal = Math.max(0.05, s.sal + (Math.random() - 0.5) * 0.4);
+        s.ec = s.sal * 1550 + 100;
+      });
+      renderAll();
+    }
+
+    function simulateSaltwater() {
+      stations[2].sal = 5.8;
+      stations[2].ec = 9100;
+      stations[2].intrusionKm = 6.2;
+      stations[3].sal = 26.4;
+      stations[3].ec = 41500;
+      stations[3].intrusionKm = 8.5;
+      selectedId = 2;
+      renderAll();
+      map.setView([stations[2].lat, stations[2].lng], 11);
+    }
+
+    function simulatePollution() {
+      stations[1].turb = 46.5;
+      stations[1].do = 3.4;
+      stations[1].metals.Pb = 0.068;
+      stations[1].residues.pesticide = 0.085;
+      stations[1].residues.ammonia = 0.72;
+      selectedId = 1;
+      renderAll();
+      map.setView([stations[1].lat, stations[1].lng], 12);
+    }
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("tab-active"));
+        btn.classList.add("tab-active");
+        activeTab = btn.dataset.tab;
+        renderChart();
+      });
+    });
+
+    function renderAll() {
+      renderStationButtons();
+      renderAlert();
+      renderDetail();
+      renderTable();
+      renderMap();
+      renderChart();
+    }
+
+    renderWeather();
+    renderAll();
+    resetMapView();
+  </script>
+</body>
+</html>
